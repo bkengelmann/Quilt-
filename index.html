@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Selvage">
+<meta name="theme-color" content="#f2ead8">
+<title>Selvage</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="style.css?v=1">
+</head>
+<body>
+<div id="app">
+  <header class="top">
+    <div class="wordmark"><span class="stitch">Selvage</span></div>
+    <button class="qname" data-act="quilts" id="qname">Quilt</button>
+    <div class="hist">
+      <button class="ibtn" data-act="undo" id="undoBtn" aria-label="Undo"><svg viewBox="0 0 24 24"><path d="M9 7H4V2M4.5 7.5A8 8 0 1 1 4 13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
+      <button class="ibtn" data-act="redo" id="redoBtn" aria-label="Redo"><svg viewBox="0 0 24 24"><path d="M15 7h5V2M19.5 7.5A8 8 0 1 0 20 13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
+    </div>
+  </header>
+  <main id="view"></main>
+  <nav class="tabs" id="tabs">
+    <button data-act="tab" data-tab="design"><svg viewBox="0 0 24 24"><path d="M3 3h8v8H3zM13 13h8v8h-8zM13 3l8 8h-8zM3 21l8-8v8z"/></svg><span>Design</span></button>
+    <button data-act="tab" data-tab="blocks"><svg viewBox="0 0 24 24"><path d="M3 3h18v18H3zM3 12h18M12 3v18" fill="none" stroke="currentColor" stroke-width="2"/></svg><span>Blocks</span></button>
+    <button data-act="tab" data-tab="fabrics"><svg viewBox="0 0 24 24"><path d="M4 6c3-3 5 3 8 0s5 3 8 0v12c-3 3-5-3-8 0s-5-3-8 0z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg><span>Fabrics</span></button>
+    <button data-act="tab" data-tab="cut"><svg viewBox="0 0 24 24"><circle cx="6" cy="18" r="3" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="18" cy="18" r="3" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8 16L19 3M16 16L5 3" stroke="currentColor" stroke-width="2"/></svg><span>Cut</span></button>
+    <button data-act="tab" data-tab="pattern"><svg viewBox="0 0 24 24"><path d="M6 2h9l4 4v16H6zM9 10h7M9 14h7M9 18h4" fill="none" stroke="currentColor" stroke-width="2"/></svg><span>Pattern</span></button>
+  </nav>
+  <div id="sheetBack" class="sheet-back" hidden></div>
+  <div id="sheet" class="sheet" hidden></div>
+  <div id="toast" class="toast" hidden></div>
+  <input type="file" id="photoInput" accept="image/*" hidden>
+  <input type="file" id="importInput" accept="application/json,.json,text/plain" hidden>
+</div>
+<script src="model.js?v=1"></script>
+<script src="app.js?v=1"></script>
+<script>
+if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js');
+</script>
+</body>
+</html>
