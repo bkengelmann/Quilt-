@@ -219,3 +219,12 @@ svg.pdiag .num { text-anchor: middle; dominant-baseline: central; font-family: v
   .pquilt svg.quilt { max-height: 120mm; }
   #patternDoc h2 { break-after: avoid; }
 }
+
+/* zoom and crop */
+.cropstage { position: relative; overflow: hidden; margin: 6px auto 4px; border: 2px dashed var(--madder, #a3352b); border-radius: 6px; background: #ddd5c2; touch-action: none; -webkit-user-select: none; user-select: none; cursor: grab; }
+.cropstage img { position: absolute; left: 0; top: 0; max-width: none; transform-origin: 0 0; pointer-events: none; -webkit-user-drag: none; }
+.cropbtns { justify-content: center; align-items: center; }
+.cropbtns button[data-v] { min-width: 44px; font-size: 20px; }
+.zlbl { min-width: 48px; text-align: center; font-variant-numeric: tabular-nums; color: var(--soft); }
+.croppreview { display: flex; align-items: center; gap: 12px; margin: 8px 0 12px; }
+.croppreview svg { border-radius: 6px; border: 1px solid var(--line, #ccc); flex: none; }

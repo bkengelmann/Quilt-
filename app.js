@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   const QM = window.QM;
-  const KEY = 'selvage.v1', PKEY = 'selvage.photos.v1';
+  const KEY = 'selvage.v1', PKEY = 'selvage.photos.v1', OKEY = 'selvage.orig.v1';
   const $ = (s, r) => (r || document).querySelector(s);
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const clone = (o) => JSON.parse(JSON.stringify(o));
@@ -10,6 +10,7 @@
 
   let S = null;          // { fabrics, blocks (custom), quilts, cur }
   let photos = {};       // fabric id -> data URL (kept apart so undo stays light)
+  let origs = {};        // fabric id -> the full photo the swatch was cropped from
   let undoStack = [], redoStack = [];
   const ui = { tab: 'design', mode: 'place', placeBlock: null, paintFab: null, scope: 'all', sel: [], zoom: 1, gray: false, editor: null, sheet: null, scrap: null };
 
@@ -36,6 +37,7 @@
     }
     if (!S.quilts.find((q) => q.id === S.cur)) S.cur = S.quilts[0].id;
     try { photos = JSON.parse(localStorage.getItem(PKEY)) || {}; } catch (e) { photos = {}; }
+    try { origs = JSON.parse(localStorage.getItem(OKEY)) || {}; } catch (e) { origs = {}; }
   }
   let saveTimer = null;
   function save(now) {
@@ -44,6 +46,10 @@
       try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { toast('Could not save: the phone’s storage for this app is full.'); }
     };
     if (now) run(); else saveTimer = setTimeout(run, 150);
+  }
+  // the full photo behind each cropped swatch, so it can be cropped again
+  function saveOrigs() {
+    try { localStorage.setItem(OKEY, JSON.stringify(origs)); return true; } catch (e) { return false; }
   }
   function savePhotos() {
     try { localStorage.setItem(PKEY, JSON.stringify(photos)); return true; } catch (e) { toast('Storage is full, so that photo can’t be kept. Remove a few fabric photos and try again.'); return false; }
@@ -485,9 +491,9 @@
       h = head('Fabric') + `<div class="fabedit">${swatch(f.id, 'huge')}</div><div class="form">
         <label>Name <input data-bind="f.name" value="${esc(f.name)}"></label>
         <label>Color${photos[f.id] ? ' (picked from the photo, used for the value check)' : ''} <input type="color" data-bind="f.color" value="${f.color}"></label>
-        ${photos[f.id] ? `<label>The photo shows about this many inches of fabric <input type="number" inputmode="decimal" step="0.5" min="1" max="60" data-bind="f.scale" value="${f.scale || 6}"></label>` : ''}
+        ${photos[f.id] ? `<label>The photo square shows about this many inches of fabric <input type="number" inputmode="decimal" step="0.5" min="1" max="60" data-bind="f.scale" value="${f.scale || 6}"></label>` : ''}
         <label>Yards I have (leave empty if unknown) <input type="number" inputmode="decimal" step="0.125" min="0" data-bind="f.have" value="${typeof f.have === 'number' ? f.have : ''}"></label>
-        <div class="btnrow"><button data-act="fabPhoto" data-id="${f.id}">${photos[f.id] ? 'New photo' : 'Add a photo'}</button>${photos[f.id] ? `<button data-act="fabNoPhoto" data-id="${f.id}">Remove photo</button>` : ''}<button class="danger" data-act="delFab" data-id="${f.id}">Delete fabric</button></div>
+        <div class="btnrow">${photos[f.id] ? `<button class="primary" data-act="recrop" data-id="${f.id}">Zoom and crop</button>` : ''}<button data-act="fabPhoto" data-id="${f.id}">${photos[f.id] ? 'New photo' : 'Add a photo'}</button>${photos[f.id] ? `<button data-act="fabNoPhoto" data-id="${f.id}">Remove photo</button>` : ''}<button class="danger" data-act="delFab" data-id="${f.id}">Delete fabric</button></div>
       </div>`;
     } else if (sh.kind === 'block') {
       const b = block(sh.id); if (!b) { closeSheet(); return; }
@@ -537,6 +543,15 @@
         <div class="vstrip">${vr.list.map((v) => `<div class="vchip"><span class="sw" style="background:hsl(0 0% ${v.L}%)"></span><small>${esc(v.name)}</small><em>${v.band} · ${Math.round(v.L)}</em></div>`).join('')}</div>
         ${vr.oneBand ? '<p class="warn">Every fabric sits in the same value range, so the design may blur together. Add a clear light or dark.</p>' : ''}
         ${vr.warnings.map((w) => `<p class="warn">${esc(w.a)} and ${esc(w.b)} are close in value in ${esc(w.block)}.</p>`).join('') || (vr.oneBand ? '' : '<p class="good">Good contrast: the fabrics in each block read as different values.</p>')}`;
+    } else if (sh.kind === 'crop') {
+      const P = stageSize();
+      h = head('Zoom and crop') + `<p class="hint">Pinch to zoom and drag to move. The square becomes one repeat of the fabric in your quilt.</p>
+        <div class="cropstage" id="cropStage" style="width:${P}px;height:${P}px"><img id="cropImg" src="${sh.src}" alt="" draggable="false"></div>
+        <div class="btnrow cropbtns"><button data-act="cropZoom" data-v="-1" aria-label="Zoom out">−</button><span id="cropZoomLbl" class="zlbl"></span><button data-act="cropZoom" data-v="1" aria-label="Zoom in">+</button><button data-act="cropWhole">Whole photo</button></div>
+        <div class="form"><label>The square shows about this many inches of fabric <input type="number" inputmode="decimal" step="0.5" min="1" max="60" data-bind="crop.inches" value="${sh.inches}"></label></div>
+        <p class="hint">Lay a ruler on the fabric when you take the photo, then zoom until the square covers a measured span.</p>
+        <div class="croppreview">${cropPreviewSVG(sh)}<small>A 12″ patch of this fabric at that scale</small></div>
+        <div class="btnrow"><button data-act="closeSheet">Cancel</button><button class="primary" data-act="cropOk">Use this</button></div>`;
     } else if (sh.kind === 'prompt') {
       h = head(esc(sh.title)) + `<div class="form"><label>${esc(sh.label)} <input id="promptInput" value="${esc(sh.value || '')}"></label><button class="primary wide" data-act="promptOk">Save</button></div>`;
     } else if (sh.kind === 'confirm') {
@@ -546,6 +561,7 @@
     el.innerHTML = h;
     el.scrollTop = scroll;
     el.hidden = false; $('#sheetBack').hidden = false;
+    if (sh.kind === 'crop') cropShow();
   }
 
   // ---------- quilt taps ----------
@@ -650,15 +666,15 @@
   }
 
   // ---------- photos ----------
-  function processImage(dataURL) {
+  function processImage(dataURL, maxSide) {
     return new Promise((res) => {
       const img = new Image();
       img.onload = () => {
         const w = img.naturalWidth || img.width, h = img.naturalHeight || img.height;
-        const k = Math.min(1, 480 / Math.max(w, h));
+        const k = Math.min(1, (maxSide || 480) / Math.max(w, h));
         const cv = document.createElement('canvas'); cv.width = Math.max(1, Math.round(w * k)); cv.height = Math.max(1, Math.round(h * k));
         const ctx = cv.getContext && cv.getContext('2d');
-        if (!ctx) { res({ url: dataURL, color: null, aspect: w / h || 1 }); return; }
+        if (!ctx) { res({ url: dataURL, color: null, aspect: w / h || 1, w, h }); return; }
         ctx.drawImage(img, 0, 0, cv.width, cv.height);
         const url = cv.toDataURL('image/jpeg', 0.78);
         const sm = document.createElement('canvas'); sm.width = sm.height = 16;
@@ -667,7 +683,7 @@
         let r = 0, g = 0, b = 0; const n = px.length / 4;
         for (let i = 0; i < px.length; i += 4) { r += px[i] * px[i]; g += px[i + 1] * px[i + 1]; b += px[i + 2] * px[i + 2]; }
         const hx = (v) => Math.round(Math.sqrt(v / n)).toString(16).padStart(2, '0');
-        res({ url, color: '#' + hx(r) + hx(g) + hx(b), aspect: w / h || 1 });
+        res({ url, color: '#' + hx(r) + hx(g) + hx(b), aspect: w / h || 1, w: cv.width, h: cv.height });
       };
       img.onerror = () => res(null);
       img.src = dataURL;
@@ -679,23 +695,148 @@
     if (!file) return;
     const dataURL = await new Promise((res) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = () => res(null); fr.readAsDataURL(file); });
     if (!dataURL) { toast('Couldn’t read that photo.'); return; }
-    const img = await App.processImage(dataURL);
+    const img = await App.processImage(dataURL, 1000);
     if (!img) { toast('Couldn’t open that photo.'); return; }
-    let id = photoTarget;
-    commit(() => {
-      if (!id) {
-        const f = { id: QM.uid('f'), name: 'Fabric ' + (S.fabrics.length + 1), color: img.color || '#999999', scale: 6, have: null, aspect: img.aspect };
-        S.fabrics.push(f); id = f.id;
-      } else { const f = fab(id); if (img.color) f.color = img.color; f.aspect = img.aspect; }
-      photos[id] = img.url;
-      if (!savePhotos()) delete photos[id];
+    const f = photoTarget ? fab(photoTarget) : null;
+    openCrop(photoTarget, img.url, img.w, img.h, null, f ? f.scale || 6 : 6);
+  }
+
+  // ---------- zoom and crop ----------
+  // crop = {x, y, s}: a square in the photo's own pixels that becomes one repeat of the fabric
+  function cropClamp(c, w, h) {
+    const max = Math.min(w, h), min = Math.max(8, max / 25);
+    const s = Math.max(min, Math.min(max, c.s));
+    return { s, x: Math.max(0, Math.min(w - s, c.x)), y: Math.max(0, Math.min(h - s, c.y)) };
+  }
+  function stageSize() { return Math.max(200, Math.min(320, (window.innerWidth || 360) - 48)); }
+  function openCrop(id, src, w, h, crop, inches) {
+    const m = Math.min(w, h);
+    crop = cropClamp(crop || { x: (w - m) / 2, y: (h - m) / 2, s: m }, w, h);
+    openSheet('crop', { id, src, w, h, crop, inches: inches || 6 });
+  }
+  function cropPreviewSVG(sh) {
+    const P = 132, t = P * sh.inches / 12, c = sh.crop;
+    return `<svg id="cropPrev" width="${P}" height="${P}" viewBox="0 0 ${P} ${P}" xmlns="http://www.w3.org/2000/svg"><defs><pattern id="cropPat" patternUnits="userSpaceOnUse" width="${t}" height="${t}"><svg id="cropPatSvg" width="${t}" height="${t}" viewBox="${c.x} ${c.y} ${c.s} ${c.s}" preserveAspectRatio="none"><image href="${sh.src}" width="${sh.w}" height="${sh.h}"/></svg></pattern></defs><rect width="${P}" height="${P}" fill="url(#cropPat)"/></svg>`;
+  }
+  // move the picture without redrawing the sheet, so a gesture stays smooth
+  function cropShow() {
+    const sh = ui.sheet; if (!sh || sh.kind !== 'crop') return;
+    const img = $('#cropImg'); if (!img) return;
+    const k = stageSize() / sh.crop.s;
+    img.style.width = sh.w * k + 'px'; img.style.height = sh.h * k + 'px';
+    img.style.transform = `translate(${-sh.crop.x * k}px, ${-sh.crop.y * k}px)`;
+    const ps = $('#cropPatSvg');
+    if (ps) ps.setAttribute('viewBox', `${sh.crop.x} ${sh.crop.y} ${sh.crop.s} ${sh.crop.s}`);
+    const z = $('#cropZoomLbl'); if (z) z.textContent = Math.round(Math.min(sh.w, sh.h) / sh.crop.s * 100) / 100 + '×';
+  }
+  function cropZoomAbout(factor, fx, fy) {
+    // fx, fy: point on the stage (0..1) that stays put
+    const sh = ui.sheet, c = sh.crop;
+    const px = c.x + fx * c.s, py = c.y + fy * c.s, s = c.s / factor;
+    sh.crop = cropClamp({ s, x: px - fx * s, y: py - fy * s }, sh.w, sh.h);
+    cropShow();
+  }
+  const pointers = new Map();
+  function stageXY(e) {
+    const st = $('#cropStage'), r = st.getBoundingClientRect(), S2 = stageSize();
+    return { x: (e.clientX - r.left) / S2, y: (e.clientY - r.top) / S2 };
+  }
+  function cropDown(e) {
+    if (!ui.sheet || ui.sheet.kind !== 'crop' || !e.target.closest || !e.target.closest('#cropStage')) return;
+    e.preventDefault();
+    pointers.set(e.pointerId, stageXY(e));
+  }
+  function cropMove(e) {
+    if (!pointers.has(e.pointerId) || !ui.sheet || ui.sheet.kind !== 'crop') return;
+    e.preventDefault();
+    const sh = ui.sheet, now = stageXY(e);
+    if (pointers.size === 1) {
+      const was = pointers.get(e.pointerId);
+      sh.crop = cropClamp({ s: sh.crop.s, x: sh.crop.x - (now.x - was.x) * sh.crop.s, y: sh.crop.y - (now.y - was.y) * sh.crop.s }, sh.w, sh.h);
+    } else {
+      const pts = [...pointers.entries()].slice(0, 2);
+      const before = pts.map(([, p]) => p), after = pts.map(([id, p]) => (id === e.pointerId ? now : p));
+      const mid = (a) => ({ x: (a[0].x + a[1].x) / 2, y: (a[0].y + a[1].y) / 2 });
+      const dist = (a) => Math.hypot(a[0].x - a[1].x, a[0].y - a[1].y) || 1e-6;
+      const m0 = mid(before), m1 = mid(after), c = sh.crop;
+      // the photo point under the fingers' midpoint stays under it
+      const px = c.x + m0.x * c.s, py = c.y + m0.y * c.s, s = c.s * dist(before) / dist(after);
+      sh.crop = cropClamp({ s, x: px - m1.x * s, y: py - m1.y * s }, sh.w, sh.h);
+    }
+    pointers.set(e.pointerId, now);
+    cropShow();
+  }
+  function cropUp(e) { pointers.delete(e.pointerId); }
+  function cropWheel(e) {
+    if (!ui.sheet || ui.sheet.kind !== 'crop' || !e.target.closest || !e.target.closest('#cropStage')) return;
+    e.preventDefault();
+    const p = stageXY(e); cropZoomAbout(e.deltaY < 0 ? 1.1 : 1 / 1.1, p.x, p.y);
+  }
+  // cut the chosen square out of the photo as the fabric's swatch
+  function cropImage(src, crop) {
+    return new Promise((res) => {
+      const img = new Image();
+      img.onload = () => {
+        const N = 480, cv = document.createElement('canvas'); cv.width = cv.height = N;
+        const ctx = cv.getContext && cv.getContext('2d'); if (!ctx) { res(null); return; }
+        ctx.drawImage(img, crop.x, crop.y, crop.s, crop.s, 0, 0, N, N);
+        const url = cv.toDataURL('image/jpeg', 0.8);
+        const sm = document.createElement('canvas'); sm.width = sm.height = 16;
+        const c2 = sm.getContext('2d'); c2.drawImage(img, crop.x, crop.y, crop.s, crop.s, 0, 0, 16, 16);
+        const px = c2.getImageData(0, 0, 16, 16).data;
+        let r = 0, g = 0, b = 0; const n = px.length / 4;
+        for (let i = 0; i < px.length; i += 4) { r += px[i] * px[i]; g += px[i + 1] * px[i + 1]; b += px[i + 2] * px[i + 2]; }
+        const hx = (v) => Math.round(Math.sqrt(v / n)).toString(16).padStart(2, '0');
+        res({ url, color: '#' + hx(r) + hx(g) + hx(b) });
+      };
+      img.onerror = () => res(null);
+      img.src = src;
     });
+  }
+  function imgSize(src) {
+    return new Promise((res) => {
+      const img = new Image();
+      img.onload = () => res({ w: img.naturalWidth || img.width, h: img.naturalHeight || img.height });
+      img.onerror = () => res(null);
+      img.src = src;
+    });
+  }
+  async function cropOk() {
+    const sh = ui.sheet; if (!sh || sh.kind !== 'crop' || sh.busy) return;
+    sh.busy = true;
+    const r = await App.cropImage(sh.src, sh.crop);
+    sh.busy = false;
+    if (!r) { toast('Couldn’t crop that photo.'); return; }
+    let id = sh.id && fab(sh.id) ? sh.id : null;
+    let keptFull = true;
+    commit(() => {
+      let f;
+      if (!id) {
+        f = { id: QM.uid('f'), name: 'Fabric ' + (S.fabrics.length + 1), color: '#999999', scale: 6, have: null };
+        S.fabrics.push(f); id = f.id;
+      } else f = fab(id);
+      if (r.color) f.color = r.color;
+      f.aspect = 1; f.scale = sh.inches; f.crop = { x: sh.crop.x, y: sh.crop.y, s: sh.crop.s }; f.src = { w: sh.w, h: sh.h };
+      photos[id] = r.url;
+      if (!savePhotos()) { delete photos[id]; return; }
+      origs[id] = sh.src;
+      if (!saveOrigs()) { delete origs[id]; saveOrigs(); keptFull = false; }
+    });
+    if (!photos[id]) return;
+    if (!keptFull) toast('Storage is nearly full, so only the cropped square was kept.');
     openSheet('fabric', { id });
+  }
+  async function recrop(id) {
+    const f = fab(id); if (!f || !photos[id]) return;
+    if (origs[id] && f.src) { openCrop(id, origs[id], f.src.w, f.src.h, f.crop, f.scale); return; }
+    const d = await App.imgSize(photos[id]);
+    if (!d || !d.w) { toast('Couldn’t open that photo.'); return; }
+    openCrop(id, photos[id], d.w, d.h, null, f.scale);
   }
 
   // ---------- backup ----------
   function exportAll() {
-    const data = JSON.stringify({ app: 'selvage', version: 1, state: S, photos });
+    const data = JSON.stringify({ app: 'selvage', version: 2, state: S, photos, origs });
     const name = 'selvage-backup-' + new Date().toISOString().slice(0, 10) + '.json';
     const blob = new Blob([data], { type: 'application/json' });
     const file = typeof File === 'function' ? new File([blob], name, { type: 'application/json' }) : null;
@@ -705,7 +846,7 @@
   function importAll(text) {
     let o; try { o = JSON.parse(text); } catch (e) { o = null; }
     if (!o || o.app !== 'selvage' || !o.state || !Array.isArray(o.state.quilts)) { toast('That file isn’t a Selvage backup.'); return; }
-    commit(() => { S = o.state; photos = o.photos || {}; savePhotos(); save(true); load(); });
+    commit(() => { S = o.state; photos = o.photos || {}; origs = o.origs || {}; savePhotos(); if (!saveOrigs()) { origs = {}; saveOrigs(); } save(true); load(); });
     ui.sel = []; render(); toast('Backup loaded.');
   }
 
@@ -725,6 +866,11 @@
       return;
     }
     if (key.startsWith('role.')) { const [, bid, role] = key.split('.'); commit(() => { q.blockColors[bid] = Object.assign({}, q.blockColors[bid], { [role]: v || null }); }); return; }
+    if (key === 'crop.inches') {
+      const sh = ui.sheet; sh.inches = num(v, 1, 60, 6);
+      const pv = $('#cropPrev'); if (pv) pv.outerHTML = cropPreviewSVG(sh);
+      return;
+    }
     if (key.startsWith('f.')) {
       const f = fab(ui.sheet.id), k = key.slice(2);
       commit(() => {
@@ -865,12 +1011,16 @@
     addSolid() { let id; commit(() => { const f = { id: QM.uid('f'), name: 'Fabric ' + (S.fabrics.length + 1), color: '#7a8aa6', scale: 6, have: null }; S.fabrics.push(f); id = f.id; }); openSheet('fabric', { id }); },
     editFab(el) { openSheet('fabric', { id: el.dataset.id }); },
     fabPhoto(el) { pickPhoto(el.dataset.id); },
-    fabNoPhoto(el) { commit(() => { delete photos[el.dataset.id]; savePhotos(); }); },
+    fabNoPhoto(el) { commit(() => { const f = fab(el.dataset.id); delete photos[el.dataset.id]; savePhotos(); delete origs[el.dataset.id]; saveOrigs(); if (f) { delete f.crop; delete f.src; } }); },
+    recrop(el) { recrop(el.dataset.id); },
+    cropZoom(el) { cropZoomAbout(+el.dataset.v > 0 ? 1.25 : 0.8, 0.5, 0.5); },
+    cropWhole() { const sh = ui.sheet, m = Math.min(sh.w, sh.h); sh.crop = cropClamp({ x: (sh.w - m) / 2, y: (sh.h - m) / 2, s: m }, sh.w, sh.h); cropShow(); },
+    cropOk() { cropOk(); },
     delFab(el) {
       const f = fab(el.dataset.id);
       const users = S.quilts.filter((q) => QM.fabricsInQuilt(q, S.blocks).has(f.id));
       openSheet('confirm', { title: 'Delete ' + f.name + '?', text: users.length ? `It’s used in ${users.map((q) => q.name).join(', ')}. Those pieces will show as unassigned.` : 'It isn’t used in any quilt.', ok: 'Delete fabric',
-        yes: () => commit(() => { S.fabrics = S.fabrics.filter((x) => x.id !== f.id); delete photos[f.id]; savePhotos(); }) });
+        yes: () => commit(() => { S.fabrics = S.fabrics.filter((x) => x.id !== f.id); delete photos[f.id]; savePhotos(); delete origs[f.id]; saveOrigs(); }) });
     },
     // cut
     check(el) { const q = Q(), k = el.dataset.key, i = +el.dataset.i; q.checks[k] = (q.checks[k] || 0) === i + 1 ? i : i + 1; save(); render(); },
@@ -895,12 +1045,17 @@
       const f = e.target.files && e.target.files[0]; if (!f) return;
       const fr = new FileReader(); fr.onload = () => importAll(fr.result); fr.readAsText(f);
     });
+    document.addEventListener('pointerdown', cropDown, { passive: false });
+    document.addEventListener('pointermove', cropMove, { passive: false });
+    document.addEventListener('pointerup', cropUp);
+    document.addEventListener('pointercancel', cropUp);
+    document.addEventListener('wheel', cropWheel, { passive: false });
     // no double-tap or pinch zoom of the page itself
     document.addEventListener('dblclick', (e) => e.preventDefault(), { passive: false });
     document.addEventListener('gesturestart', (e) => e.preventDefault());
   }
 
-  const App = { processImage, random: Math.random, get state() { return S; }, get ui() { return ui; }, get photos() { return photos; }, A, render, onPhoto, importAll };
+  const App = { processImage, cropImage, imgSize, random: Math.random, get state() { return S; }, get ui() { return ui; }, get photos() { return photos; }, get origs() { return origs; }, A, render, onPhoto, importAll };
   window.__selvage = App;
   load(); wire(); render();
 })();

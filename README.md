@@ -8,7 +8,7 @@ Open it in Safari, tap Share, then **Add to Home Screen**. It works offline afte
 
 - **Design:** place blocks on the quilt grid, tap a block to turn it, paint any piece, mirror, recolor, alternate two blocks, turn patterns, or mix fabrics in a scrappy fill. Undo and redo.
 - **Blocks:** 17 traditional blocks (half-square triangles, hourglass, flying geese, nine-patch, log cabin, stars and more) plus your own, drawn on a grid with squares, rectangles, half and quarter-square triangles and geese.
-- **Fabrics:** take a photo of a fabric to see it in the quilt, or pick a solid. Note how much you have, and the app warns when you're short. Value check shows the quilt in gray and flags fabrics that are too close in value.
+- **Fabrics:** take a photo of a fabric to see it in the quilt, or pick a solid. Pinch to zoom and drag to crop the photo to one repeat, and set how many inches the square covers, so the print shows at its true scale. Note how much you have, and the app warns when you're short. Value check shows the quilt in gray and flags fabrics that are too close in value.
 - **Size and finishing:** bed size presets, sashing with cornerstones, any number of borders, binding, backing and batting.
 - **Cut:** yardage for every fabric with a cushion, a cutting plan grouped into strips across the fabric width with tick boxes, and the full cut list. Seam allowance, usable width and cushion are settings (¼″ by default).
 - **Pattern:** a printable pattern with the quilt picture, fabric requirements, cutting, numbered block diagrams with piecing steps, and how to put the quilt together. Print or save as PDF.
