@@ -22,54 +22,45 @@
 #apo.apo-out{opacity:0;pointer-events:none}
 #apo video{width:100%;height:100%;object-fit:cover;background:#eee5d0;pointer-events:none}
 @media (min-aspect-ratio:3/4){#apo video{object-fit:contain}}
-#apo .apo-skip{position:absolute;left:0;right:0;bottom:calc(20px + env(safe-area-inset-bottom,0px));text-align:center;font:600 11px/1 system-ui,-apple-system,"Segoe UI",sans-serif;letter-spacing:.14em;text-transform:uppercase;color:#1f2338;opacity:.4;pointer-events:none}
+#apo .apo-hint{position:absolute;left:0;right:0;bottom:calc(28px + env(safe-area-inset-bottom,0px));text-align:center;font:600 13px/1 system-ui,-apple-system,"Segoe UI",sans-serif;letter-spacing:.16em;text-transform:uppercase;color:#1f2338;opacity:.75;pointer-events:none;transition:opacity .3s ease}
+#apo.apo-play .apo-hint{opacity:.4;font-size:11px;bottom:calc(20px + env(safe-area-inset-bottom,0px))}
 </style>
-<div id="apo" hidden aria-hidden="true"><video playsinline webkit-playsinline preload="auto"></video><div class="apo-skip">Tap to skip</div></div>
+<div id="apo" hidden aria-hidden="true"><video playsinline webkit-playsinline preload="auto" poster="opener.jpg"></video><div class="apo-hint">Tap to start</div></div>
 <script>
-/* Launch opener: plays opener.mp4 once per session. Tap to skip. Falls back to muted if sound is blocked,
-   and gets out of the way on reload, reduced motion, ?noopener, or if the clip can't start. */
+// Launch opener: waits for a tap (phones only play sound after a tap), plays about 3 s with sound, a second tap skips.
+// Once per visit for each app; skipped on reload, for reduced motion, or with ?noopener.
 (function () {
   var el = document.getElementById('apo'); if (!el) return;
-  var v = el.querySelector('video'), done = false, url = null, timer = null;
+  var v = el.querySelector('video'), hint = el.querySelector('.apo-hint'), done = false, started = false, url = null, timer = null;
   var key = 'apo-seen:' + location.pathname.replace(/[^\/]*$/, '');
-  function bye() {
-    if (done) return; done = true; clearTimeout(timer);
-    try { v.pause(); } catch (e) {}
-    el.classList.add('apo-out');
-    setTimeout(function () { if (el.parentNode) el.parentNode.removeChild(el); if (url) URL.revokeObjectURL(url); }, 340);
-  }
-  try {
-    var nav = performance.getEntriesByType && performance.getEntriesByType('navigation')[0];
-    if ((nav && nav.type === 'reload') || sessionStorage.getItem(key) ||
-        (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches) ||
-        /[?&]noopener\b/.test(location.search)) { el.parentNode.removeChild(el); return; }
-    sessionStorage.setItem(key, '1');
-  } catch (e) {}
+  function bye() { if (done) return; done = true; clearTimeout(timer); try { v.pause(); } catch (e) {}
+    el.classList.add('apo-out'); setTimeout(function () { if (el.parentNode) el.parentNode.removeChild(el); if (url) URL.revokeObjectURL(url); }, 340); }
+  try { var nav = performance.getEntriesByType && performance.getEntriesByType('navigation')[0];
+    if ((nav && nav.type === 'reload') || sessionStorage.getItem(key) || (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches) || /[?&]noopener\b/.test(location.search)) { el.parentNode.removeChild(el); return; }
+    sessionStorage.setItem(key, '1'); } catch (e) {}
   el.hidden = false;
-  el.addEventListener('click', function (e) { e.preventDefault(); e.stopPropagation(); bye(); });
-  window.addEventListener('keydown', bye, { once: true });
-  v.addEventListener('ended', bye);
-  v.addEventListener('error', bye);
-  timer = setTimeout(bye, 1800);
-  v.addEventListener('playing', function () {
-    clearTimeout(timer); timer = setTimeout(bye, ((v.duration || 3) * 1000) + 700);
-  }, { once: true });
-  function go(src) {
-    v.src = src; v.muted = false;
-    var p = v.play();
-    if (p && p.catch) p.catch(function () {
-      if (done) return; v.muted = true;
-      var q = v.play(); if (q && q.catch) q.catch(bye);
-    });
+  function start() {
+    if (done || started) return; started = true;
+    el.classList.add('apo-play'); hint.textContent = 'Tap to skip';
+    if (!v.src) { bye(); return; }
+    try { v.currentTime = 0; } catch (e) {}
+    v.muted = false; var p = v.play();
+    if (p && p.catch) p.catch(function () { if (done) return; v.muted = true; var q = v.play(); if (q && q.catch) q.catch(bye); });
+    timer = setTimeout(bye, 2500);
+    v.addEventListener('playing', function () { clearTimeout(timer); timer = setTimeout(bye, ((v.duration || 3) * 1000) + 700); }, { once: true });
   }
+  function tap(e) { if (e) { e.preventDefault(); e.stopPropagation(); } if (started) bye(); else start(); }
+  el.addEventListener('click', tap);
+  window.addEventListener('keydown', function k(e) { if (done) { window.removeEventListener('keydown', k); return; } tap(); });
+  v.addEventListener('ended', bye); v.addEventListener('error', function () { if (started) bye(); });
   if (window.fetch && window.URL && URL.createObjectURL) {
     fetch('opener.mp4').then(function (r) { if (!r.ok) throw 0; return r.blob(); })
-      .then(function (b) { if (done) return; url = URL.createObjectURL(b); go(url); })
-      .catch(bye);
-  } else go('opener.mp4');
+      .then(function (b) { if (done) return; url = URL.createObjectURL(b); v.src = url; if (started) { started = false; el.classList.remove('apo-play'); start(); } }).catch(bye);
+  } else v.src = 'opener.mp4';
 })();
 </script>
 <!-- app-opener:end -->
+
 
 
 
