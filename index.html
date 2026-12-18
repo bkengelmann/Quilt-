@@ -15,6 +15,63 @@
 <link rel="stylesheet" href="style.css?v=2">
 </head>
 <body>
+<!-- app-opener:start -->
+<style>
+#apo{position:fixed;inset:0;z-index:2147483000;background:#eee5d0;display:flex;align-items:center;justify-content:center;touch-action:manipulation;cursor:pointer;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none;transition:opacity .3s ease}
+#apo[hidden]{display:none}
+#apo.apo-out{opacity:0;pointer-events:none}
+#apo video{width:100%;height:100%;object-fit:cover;background:#eee5d0;pointer-events:none}
+@media (min-aspect-ratio:3/4){#apo video{object-fit:contain}}
+#apo .apo-skip{position:absolute;left:0;right:0;bottom:calc(20px + env(safe-area-inset-bottom,0px));text-align:center;font:600 11px/1 system-ui,-apple-system,"Segoe UI",sans-serif;letter-spacing:.14em;text-transform:uppercase;color:#1f2338;opacity:.4;pointer-events:none}
+</style>
+<div id="apo" hidden aria-hidden="true"><video playsinline webkit-playsinline preload="auto"></video><div class="apo-skip">Tap to skip</div></div>
+<script>
+/* Launch opener: plays opener.mp4 once per session. Tap to skip. Falls back to muted if sound is blocked,
+   and gets out of the way on reload, reduced motion, ?noopener, or if the clip can't start. */
+(function () {
+  var el = document.getElementById('apo'); if (!el) return;
+  var v = el.querySelector('video'), done = false, url = null, timer = null;
+  function bye() {
+    if (done) return; done = true; clearTimeout(timer);
+    try { v.pause(); } catch (e) {}
+    el.classList.add('apo-out');
+    setTimeout(function () { if (el.parentNode) el.parentNode.removeChild(el); if (url) URL.revokeObjectURL(url); }, 340);
+  }
+  try {
+    var nav = performance.getEntriesByType && performance.getEntriesByType('navigation')[0];
+    if ((nav && nav.type === 'reload') || sessionStorage.getItem('apo-seen') ||
+        (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches) ||
+        /[?&]noopener\b/.test(location.search)) { el.parentNode.removeChild(el); return; }
+    sessionStorage.setItem('apo-seen', '1');
+  } catch (e) {}
+  el.hidden = false;
+  el.addEventListener('click', function (e) { e.preventDefault(); e.stopPropagation(); bye(); });
+  window.addEventListener('keydown', bye, { once: true });
+  v.addEventListener('ended', bye);
+  v.addEventListener('error', bye);
+  timer = setTimeout(bye, 1800);
+  v.addEventListener('playing', function () {
+    clearTimeout(timer); timer = setTimeout(bye, ((v.duration || 3) * 1000) + 700);
+  }, { once: true });
+  function go(src) {
+    v.src = src; v.muted = false;
+    var p = v.play();
+    if (p && p.catch) p.catch(function () {
+      if (done) return; v.muted = true;
+      var q = v.play(); if (q && q.catch) q.catch(bye);
+    });
+  }
+  if (window.fetch && window.URL && URL.createObjectURL) {
+    fetch('opener.mp4').then(function (r) { if (!r.ok) throw 0; return r.blob(); })
+      .then(function (b) { if (done) return; url = URL.createObjectURL(b); go(url); })
+      .catch(bye);
+  } else go('opener.mp4');
+})();
+</script>
+<!-- app-opener:end -->
+
+
+
 <div id="app">
   <header class="top">
     <div class="wordmark"><span class="stitch">Selvage</span></div>
