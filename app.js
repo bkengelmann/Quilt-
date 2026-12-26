@@ -34,6 +34,7 @@
       q.settings = Object.assign({}, QM.DEFAULT_SETTINGS, q.settings || {});
       q.sash = q.sash || { w: 0, fab: null, corner: null, outer: false };
       q.borders = q.borders || []; q.binding = q.binding || { fab: null }; q.backing = q.backing || { fab: null }; q.checks = q.checks || {};
+      q.layout = q.layout || 'straight'; q.setting = q.setting || { fab: null, corner: null }; q.inner = q.inner || []; QM.ensureInner(q);
     }
     if (!S.quilts.find((q) => q.id === S.cur)) S.cur = S.quilts[0].id;
     try { photos = JSON.parse(localStorage.getItem(PKEY)) || {}; } catch (e) { photos = {}; }
@@ -123,7 +124,8 @@
       body += `<rect x="${off}" y="${off}" width="${d.W - 2 * off}" height="${d.H - 2 * off}" fill="${fillOf(bs[i].fab, px)}" data-part="border" data-i="${q.borders.indexOf(bs[i])}" class="seam"/>`;
       off += bs[i].w;
     }
-    if (sw) {
+    if (d.onPoint) body += onPointSVG(q, d, bt, px, opt);
+    else if (sw) {
       body += `<rect x="${bt}" y="${bt}" width="${d.innerW}" height="${d.innerH}" fill="${fillOf(q.sash.fab, px)}" data-part="sash" class="seam"/>`;
       const cf = fillOf(q.sash.corner != null ? q.sash.corner : q.sash.fab, px);
       const xs = [], ys = [];
@@ -131,7 +133,7 @@
       for (let r = d.outer ? 0 : 1; r <= q.rows - (d.outer ? 0 : 1); r++) ys.push(bt + r * (B + sw) - (d.outer ? 0 : sw));
       for (const x of xs) for (const y of ys) body += `<rect x="${x}" y="${y}" width="${sw}" height="${sw}" fill="${cf}" data-part="corner" class="seam"/>`;
     }
-    for (let r = 0; r < q.rows; r++) for (let c = 0; c < q.cols; c++) {
+    if (!d.onPoint) for (let r = 0; r < q.rows; r++) for (let c = 0; c < q.cols; c++) {
       const cell = q.cells[r][c];
       const x = bt + o + c * (B + sw), y = bt + o + r * (B + sw);
       const blk = block(cell.b);
@@ -149,6 +151,38 @@
     if (q.binding.fab != null) body += `<rect x="0" y="0" width="${d.W}" height="${d.H}" fill="none" stroke="${fab(q.binding.fab) ? fab(q.binding.fab).color : '#999'}" stroke-width="0.7"/>`;
     const pad = 0.6;
     return `<svg class="quilt${opt.gray ? ' gray' : ''}" viewBox="${-pad} ${-pad} ${d.W + 2 * pad} ${d.H + 2 * pad}" xmlns="http://www.w3.org/2000/svg">${defs(px, usedIds(q))}${body}</svg>`;
+  }
+  // setting triangles, corner triangles and the blocks turned 45°
+  function onPointSVG(q, d, bt, px, opt) {
+    const B = q.blockSize, D = d.diag, h = D / 2, W = d.innerW, H = d.innerH;
+    const st = q.setting || {}, sf = fillOf(st.fab, px), cf = fillOf(st.corner != null ? st.corner : st.fab, px);
+    const tri = (p, part) => `<polygon points="${pts(p.map(([x, y]) => [bt + x, bt + y]))}" fill="${part === 'cornerTri' ? cf : sf}" data-part="${part}" class="seam"/>`;
+    let s = '';
+    for (let c = 0; c < q.cols - 1; c++) {
+      const x = (c + 1) * D;
+      s += tri([[x - h, 0], [x + h, 0], [x, h]], 'setting') + tri([[x - h, H], [x + h, H], [x, H - h]], 'setting');
+    }
+    for (let r = 0; r < q.rows - 1; r++) {
+      const y = (r + 1) * D;
+      s += tri([[0, y - h], [0, y + h], [h, y]], 'setting') + tri([[W, y - h], [W, y + h], [W - h, y]], 'setting');
+    }
+    s += tri([[0, 0], [h, 0], [0, h]], 'cornerTri') + tri([[W, 0], [W - h, 0], [W, h]], 'cornerTri')
+      + tri([[0, H], [h, H], [0, H - h]], 'cornerTri') + tri([[W, H], [W - h, H], [W, H - h]], 'cornerTri');
+    for (const [r, c] of QM.cellKeys(q)) {
+      const cell = QM.cellAt(q, r, c), blk = block(cell.b);
+      const cx = bt + (c + 0.5) * D, cy = bt + (r + 0.5) * D;
+      let tf = `translate(${+cx.toFixed(4)} ${+cy.toFixed(4)}) rotate(${45 + (cell.rot || 0) * 90})`;
+      if (cell.flip) tf += ' scale(-1 1)';
+      tf += ` translate(${-B / 2} ${-B / 2})`;
+      if (!blk) { s += `<g transform="${tf}"><rect width="${B}" height="${B}" fill="url(#${px}-none)" data-r="${r}" data-c="${c}"/></g>`; continue; }
+      const u = B / blk.n;
+      const inner = blockPolys(blk, (pi, ki, role) => fillOf(QM.pieceFabric(q, cell, blk.id, pi, ki, role), px),
+        opt.interactive ? (pi, ki) => ` data-r="${r}" data-c="${c}" data-p="${pi}" data-k="${ki}"` : null);
+      s += `<g transform="${tf}"><g transform="scale(${u})" class="blk">${inner}</g>`;
+      if (opt.interactive && ui.mode === 'select' && ui.sel.some(([a, b]) => a === r && b === c)) s += `<rect x="0.15" y="0.15" width="${B - 0.3}" height="${B - 0.3}" class="selbox"/>`;
+      s += '</g>';
+    }
+    return s;
   }
   function blockSVG(blk, q, opt) {
     opt = opt || {};
@@ -172,9 +206,9 @@
     const bg = photos[id] ? `background-image:url(${photos[id]});background-size:cover` : `background:${f.color}`;
     return `<span class="sw ${cls || ''}" style="${bg}"></span>`;
   }
-  function fabSelect(bind, value, allowNone) {
+  function fabSelect(bind, value, allowNone, noneLabel) {
     let s = `<select data-bind="${bind}">`;
-    if (allowNone !== false) s += `<option value="">None</option>`;
+    if (allowNone !== false) s += `<option value="">${noneLabel || 'None'}</option>`;
     for (const f of S.fabrics) s += `<option value="${f.id}"${f.id === value ? ' selected' : ''}>${esc(f.name)}</option>`;
     return s + '</select>';
   }
@@ -252,8 +286,8 @@
         <h3>Size and finishing</h3>
         <div class="facts">
           <div><small>Finished size</small><b>${fmt(d.W)} × ${fmt(d.H)}</b></div>
-          <div><small>Blocks</small><b>${q.rows * q.cols} at ${fmt(q.blockSize)}</b></div>
-          <div><small>Layout</small><b>${q.rows} rows × ${q.cols}</b></div>
+          <div><small>Blocks</small><b>${QM.blockCount(q)} at ${fmt(q.blockSize)}</b></div>
+          <div><small>Layout</small><b>${d.onPoint ? `On point, ${q.cols} across × ${q.rows} down` : `${q.rows} rows × ${q.cols}`}</b></div>
           <div><small>Borders</small><b>${q.borders.filter((b) => b.w > 0).length || 'None'}${d.sw ? ' + sashing' : ''}</b></div>
         </div>
         <button class="primary wide" data-act="sizeSheet">Size, borders, backing and binding</button>
@@ -400,8 +434,8 @@
     const d = QM.quiltDims(q), s = q.settings;
     const y = QM.yardage(q, S.blocks), plan = QM.cuttingPlan(q, S.blocks), bat = QM.battingCalc(q);
     const counts = {};
-    for (const row of q.cells) for (const c of row) counts[c.b] = (counts[c.b] || 0) + 1;
-    const anyOverride = q.cells.some((row) => row.some((c) => (c.roles && Object.keys(c.roles).length) || (c.paint && Object.keys(c.paint).length)));
+    for (const c of QM.allCells(q)) counts[c.b] = (counts[c.b] || 0) + 1;
+    const anyOverride = QM.allCells(q).some((c) => (c.roles && Object.keys(c.roles).length) || (c.paint && Object.keys(c.paint).length));
     const blocksHtml = Object.keys(counts).map(block).filter(Boolean).map((b) => {
       const st = QM.blockSteps(q, b, fabName);
       return `<div class="pblock"><div class="pbhead">${blockSVG(b, q, { numbers: true, cls: 'pdiag' + (b.n >= 6 ? ' pdiag-big' : '') })}<div><h3>${esc(b.name)}</h3><p>Make ${counts[b.id]}. Finished ${fmt(q.blockSize)} square (${fmt(q.blockSize + 2 * s.sa)} before joining).</p></div></div>
@@ -411,7 +445,7 @@
       <div class="noprint btnrow big"><button class="primary" data-act="print">Print or save as PDF</button></div>
       <p class="hint noprint">On iPhone, tap Print, then share the preview to Files to keep a PDF.</p>
       <article id="patternDoc">
-        <header class="phead"><h1>${esc(q.name)}</h1><p>${fmt(d.W)} × ${fmt(d.H)} quilt · ${q.rows * q.cols} blocks, ${fmt(q.blockSize)} finished · ${fmt(s.sa)} seams</p></header>
+        <header class="phead"><h1>${esc(q.name)}</h1><p>${fmt(d.W)} × ${fmt(d.H)} quilt · ${QM.blockCount(q)} blocks${d.onPoint ? ' on point' : ''}, ${fmt(q.blockSize)} finished · ${fmt(s.sa)} seams</p></header>
         <div class="pquilt">${quiltSVG(q, { px: 'pp' })}</div>
         ${anyOverride ? '<p class="small">Some blocks use different fabrics than shown in the block diagrams. Follow the quilt picture for those.</p>' : ''}
         <h2>Fabric requirements</h2>
@@ -431,6 +465,18 @@
     </section>`;
   }
 
+  function onPointForm(q) {
+    const t = QM.settingTriangles(q), s = q.settings;
+    const wide = Math.max(t.side.cut.a, t.corner.cut.a) > s.wof + 1e-6;
+    return `<h4>Setting triangles</h4>
+        <label>Side triangle fabric ${fabSelect('q.setting.fab', q.setting.fab)}</label>
+        <label>Corner triangle fabric ${fabSelect('q.setting.corner', q.setting.corner, true, 'Same as the sides')}</label>
+        <label>Cut them bigger by <select data-bind="set.triExtra">${[0, 0.25, 0.5, 0.75, 1].map((v) => `<option value="${v}"${s.triExtra === v ? ' selected' : ''}>${v ? fmt(v) : 'Nothing (exact)'}</option>`).join('')}</select></label>
+        <p class="hint">${t.side.count ? `${t.side.count} side triangles from ${t.side.squares} squares ${fmt(t.side.cut.a)}, cut twice on the diagonals. ` : ''}4 corner triangles from 2 squares ${fmt(t.corner.cut.a)}, cut once. ${t.extra ? `That’s ${fmt(t.extra)} over exact, so you trim the edges to ${fmt(s.sa)} past the block points.` : 'Exact size, with no trimming room.'}</p>
+        ${wide ? `<p class="warn">The setting squares are wider than your ${fmt(s.wof)} fabric. Use smaller blocks or wider fabric.</p>` : ''}
+        <p class="hint">Sashing works with straight rows only.</p>`;
+  }
+
   // ---------- sheets ----------
   function openSheet(kind, data) { ui.sheet = Object.assign({ kind }, data || {}); renderSheet(); }
   function closeSheet() { ui.sheet = null; $('#sheet').hidden = true; $('#sheetBack').hidden = true; }
@@ -447,15 +493,17 @@
         <h4>Blocks</h4>
         <label>Finished block size (inches) <input type="number" inputmode="decimal" step="0.25" min="1" max="36" data-bind="q.blockSize" value="${q.blockSize}"></label>
         ${badBlocks.map((b) => `<p class="warn">${esc(b.name)} doesn’t divide evenly at ${fmt(q.blockSize)}. Try ${QM.cleanSizes(b.n, q.blockSize).map((x) => fmt(x)).join(', ')}.</p>`).join('')}
-        <label>Rows <span class="stepper"><button data-act="rc" data-k="rows" data-v="-1">−</button><b>${q.rows}</b><button data-act="rc" data-k="rows" data-v="1">+</button></span></label>
-        <label>Columns <span class="stepper"><button data-act="rc" data-k="cols" data-v="-1">−</button><b>${q.cols}</b><button data-act="rc" data-k="cols" data-v="1">+</button></span></label>
+        <label>Layout <select data-bind="layout"><option value="straight"${d.onPoint ? '' : ' selected'}>Straight rows</option><option value="onpoint"${d.onPoint ? ' selected' : ''}>On point (blocks turned 45°)</option></select></label>
+        <label>${d.onPoint ? 'Blocks down each side' : 'Rows'} <span class="stepper"><button data-act="rc" data-k="rows" data-v="-1">−</button><b>${q.rows}</b><button data-act="rc" data-k="rows" data-v="1">+</button></span></label>
+        <label>${d.onPoint ? 'Blocks across the top' : 'Columns'} <span class="stepper"><button data-act="rc" data-k="cols" data-v="-1">−</button><b>${q.cols}</b><button data-act="rc" data-k="cols" data-v="1">+</button></span></label>
+        ${d.onPoint ? `<p class="hint">${QM.blockCount(q)} blocks in all: ${q.rows * q.cols} touching the edges and ${(q.rows - 1) * (q.cols - 1)} between them. Each block’s diagonal is ${fmt(d.diag)}.</p>` : ''}
         <label>Fit to a bed size <select data-bind="preset"><option value="">Choose…</option>${QM.SIZE_PRESETS.map((p) => `<option value="${p.id}">${p.name} (about ${p.w}″ × ${p.h}″)</option>`).join('')}</select></label>
         <p class="result">Finished quilt: <b>${fmt(d.W)} × ${fmt(d.H)}</b></p>
-        <h4>Sashing</h4>
+        ${d.onPoint ? onPointForm(q) : `<h4>Sashing</h4>
         <label>Width between blocks (0 for none) <input type="number" inputmode="decimal" step="0.25" min="0" max="12" data-bind="q.sash.w" value="${q.sash.w}"></label>
         ${q.sash.w > 0 ? `<label>Sashing fabric ${fabSelect('q.sash.fab', q.sash.fab)}</label>
         <label>Cornerstone fabric ${fabSelect('q.sash.corner', q.sash.corner)}</label>
-        <label class="toggle"><input type="checkbox" data-bind="q.sash.outer"${q.sash.outer ? ' checked' : ''}><span>Sashing around the outside too</span></label>` : ''}
+        <label class="toggle"><input type="checkbox" data-bind="q.sash.outer"${q.sash.outer ? ' checked' : ''}><span>Sashing around the outside too</span></label>` : ''}`}
         <h4>Borders <small>(innermost first)</small></h4>
         ${q.borders.map((b, i) => `<div class="borderrow"><label>Width <input type="number" inputmode="decimal" step="0.25" min="0" max="24" data-bind="q.borders.${i}.w" value="${b.w}"></label><label>Fabric ${fabSelect('q.borders.' + i + '.fab', b.fab)}</label><button class="ibtn" data-act="delBorder" data-i="${i}" aria-label="Remove border">✕</button></div>`).join('')}
         <button data-act="addBorder">Add a border</button>
@@ -498,7 +546,7 @@
     } else if (sh.kind === 'block') {
       const b = block(sh.id); if (!b) { closeSheet(); return; }
       const inQ = q.blocks.includes(b.id);
-      const used = q.cells.some((r) => r.some((c) => c.b === b.id));
+      const used = QM.allCells(q).some((c) => c.b === b.id);
       h = head(esc(b.name)) + `<div class="bigblock">${blockSVG(b, q, { cls: 'bbig' })}</div>
         <p class="hint">${b.n} × ${b.n} grid · ${b.patches.length} shapes${b.builtIn ? ' · from the library' : ''}</p>
         <div class="btnrow">
@@ -521,13 +569,13 @@
         <button data-act="turnApply" data-v="rows">Each row turned one more quarter</button></div>`;
     } else if (sh.kind === 'recolor') {
       const present = new Set();
-      for (const [r, c] of ui.sel) { const cell = q.cells[r][c]; Object.values(QM.cellRoleMap(q, cell, S.blocks)).forEach((v) => v != null && present.add(v)); if (cell.paint) Object.values(cell.paint).forEach((v) => present.add(v)); }
+      for (const [r, c] of ui.sel) { const cell = QM.cellAt(q, r, c); Object.values(QM.cellRoleMap(q, cell, S.blocks)).forEach((v) => v != null && present.add(v)); if (cell.paint) Object.values(cell.paint).forEach((v) => present.add(v)); }
       if (!sh.from || !present.has(sh.from)) sh.from = Array.from(present)[0];
       h = head('Recolor selected blocks') + `<h4>Replace</h4><div class="strip">${Array.from(present).map((id) => `<button class="ftile${id === sh.from ? ' on' : ''}" data-act="rcFrom" data-id="${id}">${swatch(id)}<span>${esc(fabName(id))}</span></button>`).join('')}</div>
         <h4>With</h4><div class="strip">${S.fabrics.map((f) => `<button class="ftile${f.id === sh.to ? ' on' : ''}" data-act="rcTo" data-id="${f.id}">${swatch(f.id)}<span>${esc(f.name)}</span></button>`).join('')}</div>
         <button class="primary wide" data-act="rcApply"${sh.from && sh.to ? '' : ' disabled'}>Recolor ${ui.sel.length} block${ui.sel.length > 1 ? 's' : ''}</button>`;
     } else if (sh.kind === 'scrappy') {
-      const blocksHere = Array.from(new Set(q.cells.flat().filter((c, i) => !sh.selOnly || ui.sel.some(([r, cc]) => q.cells[r][cc] === c)).map((c) => c.b))).map(block).filter(Boolean);
+      const blocksHere = Array.from(new Set(QM.allCells(q).filter((c, i) => !sh.selOnly || ui.sel.some(([r, cc]) => QM.cellAt(q, r, cc) === c)).map((c) => c.b))).map(block).filter(Boolean);
       if (!sh.block || !blocksHere.find((b) => b.id === sh.block)) sh.block = blocksHere[0] && blocksHere[0].id;
       const b = block(sh.block);
       const roles = b ? QM.blockRoles(b) : [];
@@ -574,8 +622,10 @@
       if (part === 'border') return commit(() => { q.borders[+t.dataset.i].fab = f; });
       if (part === 'sash') return commit(() => { q.sash.fab = f; });
       if (part === 'corner') return commit(() => { q.sash.corner = f; });
+      if (part === 'setting') return commit(() => { q.setting.fab = f; });
+      if (part === 'cornerTri') return commit(() => { q.setting.corner = f; });
       if (r == null || t.dataset.p == null) return;
-      const cell = q.cells[r][c], blk = block(cell.b); if (!blk) return;
+      const cell = QM.cellAt(q, r, c), blk = block(cell.b); if (!blk) return;
       const pi = +t.dataset.p, ki = +t.dataset.k, role = blk.patches[pi].roles[ki];
       commit(() => {
         if (ui.scope === 'all') { q.blockColors[blk.id] = Object.assign({}, q.blockColors[blk.id], { [role]: f }); }
@@ -588,9 +638,9 @@
     if (ui.mode === 'place') {
       const id = ui.placeBlock; if (!id) return;
       commit(() => {
-        const cell = q.cells[r][c];
+        const cell = QM.cellAt(q, r, c);
         if (cell.b === id) cell.rot = ((cell.rot || 0) + 1) % 4;
-        else q.cells[r][c] = { b: id, rot: 0, flip: false };
+        else QM.setCell(q, r, c, { b: id, rot: 0, flip: false });
       });
       return;
     }
@@ -656,8 +706,8 @@
       q.blockColors[b.id] = m;
       if (!q.blocks.includes(b.id)) q.blocks.push(b.id);
       if (ed.from && ed.swap) {
-        for (const row of q.cells) for (const c of row) if (c.b === ed.from) { c.b = b.id; c.roles = null; c.paint = null; }
-        if (!q.cells.some((r) => r.some((c) => c.b === ed.from))) q.blocks = q.blocks.filter((x) => x !== ed.from);
+        for (const c of QM.allCells(q)) if (c.b === ed.from) { c.b = b.id; c.roles = null; c.paint = null; }
+        if (!QM.allCells(q).some((c) => c.b === ed.from)) q.blocks = q.blocks.filter((x) => x !== ed.from);
       }
       ui.placeBlock = b.id;
       ui.editor = null;
@@ -859,10 +909,25 @@
     if (key === 'edName') { ui.editor.block.name = v || 'My block'; return; }
     if (key === 'edSwap') { ui.editor.swap = v; return; }
     if (key.startsWith('nq.')) { const k = key.slice(3); ui.sheet.nq[k] = k === 'size' ? num(v, 1, 36, 9) : v; return; }
+    if (key === 'layout') {
+      commit(() => {
+        const was = QM.isOnPoint(q);
+        QM.setLayout(q, v);
+        if (QM.isOnPoint(q) && !was && q.setting.fab == null) {
+          // start the triangles in the lightest fabric the quilt already uses
+          const ids = Array.from(QM.fabricsInQuilt(q, S.blocks)).filter((id) => fab(id));
+          const pickF = (ids.length ? ids.map(fab) : S.fabrics).slice().sort((a, b) => QM.fabricL(b) - QM.fabricL(a))[0];
+          q.setting.fab = pickF ? pickF.id : null;
+        }
+        ui.sel = [];
+      });
+      toast(QM.isOnPoint(q) ? 'On point: ' + QM.blockCount(q) + ' blocks with setting triangles.' : 'Back to straight rows.');
+      return;
+    }
     if (key === 'preset') {
       const p = QM.SIZE_PRESETS.find((x) => x.id === v); if (!p) return;
       commit(() => { const f = QM.fitToSize(q, p.w, p.h); QM.resizeQuilt(q, f.rows, f.cols); });
-      toast('Set to ' + q.rows + ' rows of ' + q.cols + '.');
+      toast(QM.isOnPoint(q) ? 'Set to ' + q.cols + ' across and ' + q.rows + ' down, on point.' : 'Set to ' + q.rows + ' rows of ' + q.cols + '.');
       return;
     }
     if (key.startsWith('role.')) { const [, bid, role] = key.split('.'); commit(() => { q.blockColors[bid] = Object.assign({}, q.blockColors[bid], { [role]: v || null }); }); return; }
@@ -884,7 +949,7 @@
     if (key.startsWith('set.')) {
       const k = key.slice(4);
       commit(() => {
-        const lim = { sa: [0.125, 1, 0.25], wof: [20, 120, 42], waste: [0, 50, 10], bindW: [1.5, 4, 2.5], backWidth: [20, 120, 42], overhang: [0, 12, 4] }[k];
+        const lim = { triExtra: [0, 2, 0.5], sa: [0.125, 1, 0.25], wof: [20, 120, 42], waste: [0, 50, 10], bindW: [1.5, 4, 2.5], backWidth: [20, 120, 42], overhang: [0, 12, 4] }[k];
         q.settings[k] = num(v, lim[0], lim[1], lim[2]);
       });
       return;
@@ -912,16 +977,16 @@
     zoom(el) { ui.zoom = Math.max(1, Math.min(4, ui.zoom + +el.dataset.v)); render(); },
     undo() { if (!undoStack.length) return; redoStack.push(snapshot()); restore(undoStack.pop()); },
     redo() { if (!redoStack.length) return; undoStack.push(snapshot()); restore(redoStack.pop()); },
-    selAll() { const q = Q(); ui.sel = []; for (let r = 0; r < q.rows; r++) for (let c = 0; c < q.cols; c++) ui.sel.push([r, c]); render(); },
+    selAll() { const q = Q(); ui.sel = QM.cellKeys(q); render(); },
     selNone() { ui.sel = []; render(); },
-    rotSel() { const q = Q(); commit(() => { for (const [r, c] of ui.sel) q.cells[r][c].rot = ((q.cells[r][c].rot || 0) + 1) % 4; }); },
-    flipSel() { const q = Q(); commit(() => { for (const [r, c] of ui.sel) q.cells[r][c].flip = !q.cells[r][c].flip; }); },
-    clearSel() { const q = Q(); commit(() => { for (const [r, c] of ui.sel) { q.cells[r][c].roles = null; q.cells[r][c].paint = null; } }); },
+    rotSel() { const q = Q(); commit(() => { for (const [r, c] of ui.sel) { const x = QM.cellAt(q, r, c); x.rot = ((x.rot || 0) + 1) % 4; } }); },
+    flipSel() { const q = Q(); commit(() => { for (const [r, c] of ui.sel) { const x = QM.cellAt(q, r, c); x.flip = !x.flip; } }); },
+    clearSel() { const q = Q(); commit(() => { for (const [r, c] of ui.sel) { const x = QM.cellAt(q, r, c); x.roles = null; x.paint = null; } }); },
     setSel() { openSheet('pickBlock', { title: 'Change selected to', need: 1, then: 'setSel' }); },
     recolor() { openSheet('recolor', { from: null, to: null }); },
     rcFrom(el) { ui.sheet.from = el.dataset.id; renderSheet(); },
     rcTo(el) { ui.sheet.to = el.dataset.id; renderSheet(); },
-    rcApply() { const q = Q(), sh = ui.sheet; commit(() => { for (const [r, c] of ui.sel) QM.recolorCell(q, q.cells[r][c], sh.from, sh.to, S.blocks); }); closeSheet(); },
+    rcApply() { const q = Q(), sh = ui.sheet; commit(() => { for (const [r, c] of ui.sel) QM.recolorCell(q, QM.cellAt(q, r, c), sh.from, sh.to, S.blocks); }); closeSheet(); },
     scrappy(el) {
       const q = Q(), selOnly = !!el.dataset.sel;
       const used = Array.from(QM.fabricsInQuilt(q, S.blocks));
@@ -934,8 +999,8 @@
       const q = Q(), sh = ui.sheet;
       let n = 0;
       commit(() => {
-        const cells = sh.selOnly ? ui.sel.filter(([r, c]) => q.cells[r][c].b === sh.block) : [];
-        if (!sh.selOnly) for (let r = 0; r < q.rows; r++) for (let c = 0; c < q.cols; c++) if (q.cells[r][c].b === sh.block) cells.push([r, c]);
+        const cells = sh.selOnly ? ui.sel.filter(([r, c]) => QM.cellAt(q, r, c).b === sh.block) : [];
+        if (!sh.selOnly) for (const [r, c] of QM.cellKeys(q)) if (QM.cellAt(q, r, c).b === sh.block) cells.push([r, c]);
         n = QM.scrappyFill(q, sh.role, sh.fabs, cells, App.random, S.blocks);
       });
       toast(n + ' blocks mixed. Tap again for a new shuffle.');
@@ -946,7 +1011,7 @@
       const sh = ui.sheet, q = Q(), id = el.dataset.id;
       const b = block(id);
       if (sh.then === 'fill') { commit(() => { QM.ensureBlockColors(q, b, S.fabrics); QM.fillAll(q, id); ui.placeBlock = id; }); closeSheet(); return; }
-      if (sh.then === 'setSel') { commit(() => { QM.ensureBlockColors(q, b, S.fabrics); for (const [r, c] of ui.sel) q.cells[r][c] = { b: id, rot: 0, flip: false }; }); closeSheet(); return; }
+      if (sh.then === 'setSel') { commit(() => { QM.ensureBlockColors(q, b, S.fabrics); for (const [r, c] of ui.sel) QM.setCell(q, r, c, { b: id, rot: 0, flip: false }); }); closeSheet(); return; }
       sh.chosen.push(id);
       if (sh.chosen.length < 2) { renderSheet(); return; }
       commit(() => { for (const x of sh.chosen) QM.ensureBlockColors(q, block(x), S.fabrics); QM.checkerboard(q, sh.chosen[0], sh.chosen[1]); });
@@ -970,7 +1035,7 @@
       commit(() => {
         const q = QM.makeQuilt({ name: nq.name || 'New quilt', blockId: nq.block, blockSize: nq.size });
         const f = QM.fitToSize(q, p.w, p.h); QM.resizeQuilt(q, f.rows, f.cols, nq.block);
-        for (const row of q.cells) for (const c of row) c.b = nq.block;
+        for (const c of QM.allCells(q)) c.b = nq.block;
         QM.ensureBlockColors(q, block(nq.block), S.fabrics);
         q.binding.fab = (S.fabrics[0] || {}).id || null; q.backing.fab = (S.fabrics[1] || S.fabrics[0] || {}).id || null;
         S.quilts.push(q); S.cur = q.id; ui.tab = 'design'; ui.mode = 'place';
@@ -991,7 +1056,7 @@
     newBlock() { startEditor(null); },
     delBlock(el) {
       const b = block(el.dataset.id);
-      const users = S.quilts.filter((q) => q.cells.some((r) => r.some((c) => c.b === b.id)));
+      const users = S.quilts.filter((q) => QM.allCells(q).some((c) => c.b === b.id));
       openSheet('confirm', { title: 'Delete ' + b.name + '?', text: users.length ? `It’s used in ${users.map((q) => q.name).join(', ')}. Those squares will show as empty.` : 'This can’t be undone after you leave the app.', ok: 'Delete block',
         yes: () => commit(() => { S.blocks = S.blocks.filter((x) => x.id !== b.id); for (const q of S.quilts) { const keep = q.blocks.filter((x) => x !== b.id); if (keep.length) q.blocks = keep; } }) });
     },

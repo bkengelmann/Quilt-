@@ -222,7 +222,7 @@
     { name: 'Crib', w: 45, h: 60 }, { name: 'Throw', w: 60, h: 60 }, { name: 'Twin', w: 72, h: 90 },
     { name: 'Full', w: 81, h: 96 }, { name: 'Queen', w: 90, h: 108 }, { name: 'King', w: 120, h: 120 },
   ];
-  const DEFAULT_SETTINGS = { sa: 0.25, wof: 42, waste: 10, bindW: 2.5, backWidth: 42, overhang: 4 };
+  const DEFAULT_SETTINGS = { sa: 0.25, wof: 42, waste: 10, bindW: 2.5, backWidth: 42, overhang: 4, triExtra: 0.5 };
 
   function uid(p) { return (p || 'x') + Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-3); }
   function makeQuilt(opts) {
@@ -232,6 +232,7 @@
     const q = {
       id: opts.id || uid('q'), name: opts.name || 'New quilt', blockSize: opts.blockSize || 9, rows, cols,
       cells: [], blocks: [blockId], blockColors: {}, sash: { w: 0, fab: null, corner: null, outer: false },
+      layout: 'straight', inner: [], setting: { fab: null, corner: null },
       borders: [], binding: { fab: null }, backing: { fab: null }, settings: Object.assign({}, DEFAULT_SETTINGS, opts.settings || {}),
       checks: {}, created: Date.now(),
     };
@@ -256,8 +257,85 @@
       cells.push(row);
     }
     q.rows = rows; q.cols = cols; q.cells = cells;
+    ensureInner(q);
+  }
+
+  // ---------- layout: straight rows or on point ----------
+  // On point, every block is turned 45°. q.cells holds the rows × cols blocks whose
+  // corners touch the quilt's edges, and q.inner the (rows−1) × (cols−1) blocks that sit
+  // between them. An inner block is addressed with half indices: q.inner[i][j] is cell
+  // (i + ½, j + ½). Any cell's center is then ((c + ½)·d, (r + ½)·d), d = block diagonal.
+  const isOnPoint = (q) => !!q && q.layout === 'onpoint';
+  function ensureInner(q) {
+    if (!isOnPoint(q)) return;
+    const R = Math.max(0, q.rows - 1), C = Math.max(0, q.cols - 1), old = q.inner || [];
+    const inner = [];
+    for (let i = 0; i < R; i++) {
+      const row = [];
+      for (let j = 0; j < C; j++) {
+        const o = old[i] && old[i][j], src = q.cells[i][j];
+        row.push(o || { b: src.b, rot: src.rot || 0, flip: !!src.flip });
+      }
+      inner.push(row);
+    }
+    q.inner = inner;
+  }
+  function setLayout(q, layout) {
+    q.layout = layout === 'onpoint' ? 'onpoint' : 'straight';
+    q.setting = q.setting || { fab: null, corner: null };
+    if (!q.inner) q.inner = [];
+    ensureInner(q);
+  }
+  const isWhole = (x) => Math.abs(x - Math.round(x)) < EPS;
+  function cellAt(q, r, c) {
+    if (isWhole(r) && isWhole(c)) return (q.cells[Math.round(r)] && q.cells[Math.round(r)][Math.round(c)]) || null;
+    if (!isOnPoint(q) || isWhole(r) || isWhole(c)) return null;
+    const row = q.inner && q.inner[Math.round(r - 0.5)];
+    return (row && row[Math.round(c - 0.5)]) || null;
+  }
+  function setCell(q, r, c, v) {
+    if (isWhole(r)) q.cells[Math.round(r)][Math.round(c)] = v;
+    else q.inner[Math.round(r - 0.5)][Math.round(c - 0.5)] = v;
+  }
+  // every block position, top to bottom, then left to right
+  function cellKeys(q) {
+    const out = [];
+    for (let r = 0; r < q.rows; r++) for (let c = 0; c < q.cols; c++) out.push([r, c]);
+    if (isOnPoint(q)) for (let i = 0; i < q.rows - 1; i++) for (let j = 0; j < q.cols - 1; j++) out.push([i + 0.5, j + 0.5]);
+    return out.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  }
+  function allCells(q) { return cellKeys(q).map(([r, c]) => cellAt(q, r, c)).filter(Boolean); }
+  function blockCount(q) { return cellKeys(q).length; }
+  // neighbors sharing a side that come earlier in cellKeys order
+  function earlierNeighbors(q, r, c) {
+    const ks = isOnPoint(q) ? [[r - 0.5, c - 0.5], [r - 0.5, c + 0.5]] : [[r, c - 1], [r - 1, c]];
+    return ks.map(([a, b]) => cellAt(q, a, b)).filter(Boolean);
+  }
+  // side setting triangles (from squares cut twice on the diagonals, so the long edge that
+  // lands on the quilt's edge is on the straight grain) and the four corner triangles (from
+  // squares cut once, so both short edges are straight grain). Both are cut a little big
+  // (settings.triExtra) and trimmed after the top is sewn.
+  function settingTriangles(q) {
+    if (!isOnPoint(q)) return null;
+    const sa = q.settings.sa, ex = q.settings.triExtra != null ? q.settings.triExtra : 0.5, d = q.blockSize * SQ2;
+    const st = q.setting || {};
+    const sideFab = st.fab != null ? st.fab : null, cornerFab = st.corner != null ? st.corner : sideFab;
+    const sides = 2 * (q.rows - 1) + 2 * (q.cols - 1);
+    const sideCut = { shape: 'qst', a: ceil8(d + 2 * sa * (1 + SQ2) + ex), per: 4, finished: [d], note: 'side setting triangles' };
+    const cornerCut = { shape: 'hst', a: ceil8(d / 2 + sa * (2 + SQ2) + ex), per: 2, finished: [d / 2], note: 'corner triangles' };
+    return {
+      diag: d, extra: ex,
+      side: { fab: sideFab, count: sides, squares: Math.ceil(sides / 4), cut: sideCut, exact: d + 2 * sa * (1 + SQ2) },
+      corner: { fab: cornerFab, count: 4, squares: 2, cut: cornerCut, exact: d / 2 + sa * (2 + SQ2) },
+    };
   }
   function quiltDims(q) {
+    if (isOnPoint(q)) {
+      const B = q.blockSize, diag = B * SQ2;
+      const innerW = q.cols * diag, innerH = q.rows * diag;
+      const bsum = (q.borders || []).reduce((a, b) => a + (b.w > 0 ? b.w : 0), 0);
+      return { innerW, innerH, W: innerW + 2 * bsum, H: innerH + 2 * bsum, B, sw: 0, outer: false, onPoint: true, diag };
+    }
     const B = q.blockSize, sw = q.sash && q.sash.w > 0 ? q.sash.w : 0, o = sw && q.sash.outer ? 2 : 0;
     const innerW = q.cols * B + (sw ? (q.cols - 1 + o) * sw : 0);
     const innerH = q.rows * B + (sw ? (q.rows - 1 + o) * sw : 0);
@@ -266,8 +344,12 @@
   }
   // pick rows/cols that land closest to a target finished size
   function fitToSize(q, tw, th) {
-    const B = q.blockSize, sw = q.sash && q.sash.w > 0 ? q.sash.w : 0, o = sw && q.sash.outer ? 2 : 0;
+    const B = q.blockSize, sw = !isOnPoint(q) && q.sash && q.sash.w > 0 ? q.sash.w : 0, o = sw && q.sash.outer ? 2 : 0;
     const bsum = (q.borders || []).reduce((a, b) => a + (b.w > 0 ? b.w : 0), 0);
+    if (isOnPoint(q)) {
+      const n = (target) => Math.max(1, Math.round((target - 2 * bsum) / (B * SQ2)));
+      return { cols: n(tw), rows: n(th) };
+    }
     const best = (target) => {
       const avail = target - 2 * bsum - (sw ? (o - 1) * sw : 0);
       const n = Math.max(1, Math.round(avail / (B + sw)));
@@ -311,19 +393,20 @@
     if (piece.kind === 'hst') return { shape: 'hst', a: ceil8(piece.s * u + sa * (2 + SQ2)), per: 2, finished: [piece.s * u] };
     return { shape: 'qst', a: ceil8(piece.s * u + 2 * sa * (1 + SQ2)), per: 4, finished: [piece.s * u] };
   }
-  function cutKey(c) { return c.shape + ':' + round16(c.a) + (c.shape === 'rect' ? 'x' + round16(c.b) : ''); }
+  function cutKey(c) { return c.shape + ':' + round16(c.a) + (c.shape === 'rect' ? 'x' + round16(c.b) : '') + (c.note ? '|' + c.note : ''); }
   function cutLabel(c, count) {
-    if (c.shape === 'rect') return (Math.abs(c.a - c.b) < EPS ? 'square ' + fmtIn(c.a) : 'rectangle ' + fmtIn(c.a) + ' × ' + fmtIn(c.b));
-    if (c.shape === 'hst') return 'square ' + fmtIn(c.a) + ', cut once on the diagonal';
-    return 'square ' + fmtIn(c.a) + ', cut twice on the diagonals';
+    const for_ = c.note ? ' for the ' + c.note : '';
+    if (c.shape === 'rect') return (Math.abs(c.a - c.b) < EPS ? 'square ' + fmtIn(c.a) : 'rectangle ' + fmtIn(c.a) + ' × ' + fmtIn(c.b)) + for_;
+    if (c.shape === 'hst') return 'square ' + fmtIn(c.a) + ', cut once on the diagonal' + for_;
+    return 'square ' + fmtIn(c.a) + ', cut twice on the diagonals' + for_;
   }
   // every piece in the quilt top, with its fabric
   function quiltPieces(q, custom) {
     const sa = q.settings.sa, u0 = q.blockSize;
     const out = [];
-    for (let r = 0; r < q.rows; r++) for (let c = 0; c < q.cols; c++) {
-      const cell = q.cells[r][c];
-      const blk = getBlock(cell.b, custom);
+    for (const [r, c] of cellKeys(q)) {
+      const cell = cellAt(q, r, c);
+      const blk = cell && getBlock(cell.b, custom);
       if (!blk) continue;
       const u = u0 / blk.n;
       blk.patches.forEach((p, pi) => {
@@ -331,6 +414,11 @@
           out.push({ fab: pieceFabric(q, cell, blk.id, pi, ki, p.roles[ki]), cut: cutFor(k, u, sa), src: 'block', block: blk.id });
         });
       });
+    }
+    const tri = settingTriangles(q);
+    if (tri) {
+      for (let i = 0; i < tri.side.count; i++) out.push({ fab: tri.side.fab, cut: tri.side.cut, src: 'setting' });
+      for (let i = 0; i < tri.corner.count; i++) out.push({ fab: tri.corner.fab, cut: tri.corner.cut, src: 'cornerTri' });
     }
     const d = quiltDims(q);
     if (d.sw) {
@@ -585,8 +673,18 @@
   }
   function quiltSteps(q, fabName) {
     const d = quiltDims(q), sa = q.settings.sa, steps = [];
-    const blocksN = q.rows * q.cols;
-    if (d.sw) {
+    const blocksN = blockCount(q);
+    const tri = settingTriangles(q);
+    if (tri) {
+      const diagRows = q.rows + q.cols - 1;
+      steps.push(`Lay out the ${blocksN} blocks on point (turned 45°) in ${diagRows} diagonal row${diagRows > 1 ? 's' : ''}, matching the quilt picture (watch each block’s turn).` +
+        (tri.side.count ? ` Put a ${fabName(tri.side.fab)} side setting triangle at each end of a row that meets the edge, with its long edge on the outside.` : '') + ' Leave the four corners for last.');
+      steps.push('Sew each diagonal row together. The short sides of the setting triangles are on the bias, so handle them gently and don’t pull them as you sew.');
+      steps.push(`Sew the diagonal rows together, pinning where the seams meet. Then center a ${fabName(tri.corner.fab)} corner triangle on each corner block and sew it on.`);
+      steps.push(tri.extra > 0
+        ? `The setting and corner triangles are cut ${fmtIn(tri.extra)} bigger than exact. Trim all four edges straight, leaving ${fmtIn(sa)} beyond the block points, and square up the corners.`
+        : `Square up the edges if needed, keeping ${fmtIn(sa)} beyond the block points.`);
+    } else if (d.sw) {
       steps.push(`Lay out the ${blocksN} blocks in ${q.rows} rows of ${q.cols}, matching the quilt picture (watch each block’s turn).`);
       steps.push(`For each block row, sew the blocks together with a ${fabName(q.sash.fab)} sashing strip (${fmtDims(d.sw + 2 * sa, q.blockSize + 2 * sa)}) between them${d.outer ? ' and at each end' : ''}.`);
       steps.push(`Make the sashing rows: alternate ${fabName(q.sash.corner != null ? q.sash.corner : q.sash.fab)} cornerstones (${fmtIn(d.sw + 2 * sa)} squares) with sashing strips${d.outer ? ', starting and ending with a cornerstone' : ''}.`);
@@ -618,15 +716,14 @@
     let n = 0;
     const pick = (r, c) => {
       const avoid = new Set();
-      const left = c > 0 && q.cells[r][c - 1], up = r > 0 && q.cells[r - 1][c];
-      for (const nb of [left, up]) if (nb && nb.roles && nb.roles[role] != null) avoid.add(nb.roles[role]);
+      for (const nb of earlierNeighbors(q, r, c)) if (nb && nb.roles && nb.roles[role] != null) avoid.add(nb.roles[role]);
       const choices = fabIds.filter((f) => !avoid.has(f));
       const pool = choices.length ? choices : fabIds;
       return pool[Math.floor(random() * pool.length) % pool.length];
     };
-    for (let r = 0; r < q.rows; r++) for (let c = 0; c < q.cols; c++) {
+    for (const [r, c] of cellKeys(q)) {
       if (cellsSel && !cellsSel.some(([rr, cc]) => rr === r && cc === c)) continue;
-      const cell = q.cells[r][c];
+      const cell = cellAt(q, r, c);
       const blk = getBlock(cell.b, custom);
       if (!blk || !blockRoles(blk).includes(role)) continue;
       cell.roles = Object.assign({}, cell.roles || {}, { [role]: pick(r, c) });
@@ -634,14 +731,17 @@
     }
     return n;
   }
-  function checkerboard(q, a, b) { for (let r = 0; r < q.rows; r++) for (let c = 0; c < q.cols; c++) q.cells[r][c] = { b: (r + c) % 2 ? b : a, rot: 0, flip: false }; }
-  function fillAll(q, a) { for (let r = 0; r < q.rows; r++) for (let c = 0; c < q.cols; c++) q.cells[r][c] = { b: a, rot: q.cells[r][c].rot || 0, flip: !!q.cells[r][c].flip }; }
+  // on point, blocks that share a side are an edge block and an inner block, so those alternate
+  const altOf = (q, r, c) => (isOnPoint(q) ? (isWhole(r) ? 0 : 1) : (r + c) % 2);
+  function checkerboard(q, a, b) { for (const [r, c] of cellKeys(q)) setCell(q, r, c, { b: altOf(q, r, c) ? b : a, rot: 0, flip: false }); }
+  function fillAll(q, a) { for (const [r, c] of cellKeys(q)) { const o = cellAt(q, r, c); setCell(q, r, c, { b: a, rot: o.rot || 0, flip: !!o.flip }); } }
   function rotatePattern(q, kind) {
-    for (let r = 0; r < q.rows; r++) for (let c = 0; c < q.cols; c++) {
-      const cell = q.cells[r][c];
-      if (kind === 'alternate') cell.rot = (r + c) % 2;
-      else if (kind === 'quarters') cell.rot = [[0, 1], [3, 2]][r % 2][c % 2]; // groups of four turn around a center
-      else if (kind === 'rows') cell.rot = r % 4;
+    for (const [r, c] of cellKeys(q)) {
+      const cell = cellAt(q, r, c);
+      const fr = Math.floor(r), fc = Math.floor(c);
+      if (kind === 'alternate') cell.rot = altOf(q, r, c);
+      else if (kind === 'quarters') cell.rot = [[0, 1], [3, 2]][fr % 2][fc % 2]; // groups of four turn around a center
+      else if (kind === 'rows') cell.rot = (isOnPoint(q) ? Math.round(r * 2) : r) % 4;
       else cell.rot = 0;
     }
   }
@@ -673,6 +773,7 @@
     SQ2, ceil8, round16, is8, fmtIn, fmtDims, fmtYd, yardsUp, parseInches, hexRgb, lightness, valueBand,
     R, Hc, Q, G, patchBox, piecePolys, pieceKinds, polyArea, pointIn, blockRoles, blockCoverage, placePatch, removeAt, pieceAt,
     LIBRARY, libBlock, cleanSizes, SIZE_PRESETS, BATTING, DEFAULT_SETTINGS, uid, makeQuilt, resizeQuilt, quiltDims, fitToSize,
+    isOnPoint, ensureInner, setLayout, cellAt, setCell, cellKeys, allCells, blockCount, earlierNeighbors, settingTriangles,
     getBlock, roleFabric, pieceFabric, ensureBlockColors, cutFor, cutKey, cutLabel, quiltPieces, cutList,
     borderCuts, bindingCalc, backingCalc, battingCalc, cuttingPlan, yardage, shortfalls, fabricL, valueReport,
     decompose, numberPatches, blockSteps, quiltSteps, rng, scrappyFill, checkerboard, fillAll, rotatePattern,
