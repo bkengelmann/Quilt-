@@ -1,4 +1,4 @@
-const CACHE = 'selvage-v3';
+const CACHE = 'selvage-v3-noop';
 const FILES = ['./', 'index.html', 'style.css?v=3', 'model.js?v=3', 'app.js?v=3', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES))); self.skipWaiting(); });
